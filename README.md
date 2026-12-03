@@ -1,75 +1,74 @@
 # MotionGuard
 
-MotionGuard is a Kotlin Android app that watches a backpack or laptop bag for sustained movement. Arm the app, put the phone in the bag, and set the bag down. Once the phone has a stationary baseline, MotionGuard displays live readings and sounds a repeating alarm if it detects enough movement. The app works offline and uses no account, database, or external service.
+MotionGuard is a Kotlin Android app that watches a backpack or laptop bag for sustained movement. After stationary calibration, it displays live motion readings and can sound a repeating alarm. It works offline and requires an accelerometer and a gyroscope.
 
-## Build and run
+**Keep MotionGuard on screen while it monitors.** Leaving the app disarms it and stops playback. The app explains this when reopened. Screen rotation preserves the session, and the screen stays awake during calibration, monitoring, and an alarm.
 
-You need Android Studio, a JDK 17 Gradle runtime, and Android SDK Platform 35. The phone or emulator must run Android 6.0 (API 23) or newer and provide both an accelerometer and a gyroscope. MotionGuard disables arming and names any missing sensor.
+## Build and install
 
-1. Open the repository folder in Android Studio and sync Gradle. Use SDK Manager to install Android SDK Platform 35 if prompted. Set the Gradle JDK to JDK 17.
-2. Select the **app** run configuration and choose a phone or emulator.
-3. Press **Run**. MotionGuard opens in the disarmed state.
+Use JDK 17, Android SDK Platform 35, and the included Gradle wrapper. The phone or emulator needs Android 6.0 (API 23) or later. If either sensor is missing, MotionGuard displays its name and disables arming.
 
-From a terminal using JDK 17, build the debug APK and run the checks with the included wrapper:
+1. Open the repository in Android Studio. Set the Gradle JDK to 17 and install Android SDK Platform 35 from SDK Manager if needed.
+2. Select the **app** configuration and press **Run**, or build and check it from a terminal.
 
 ```sh
-./gradlew assembleDebug testDebugUnitTest lintDebug
+./gradlew clean assembleDebug testDebugUnitTest lintDebug
 ```
 
-On Windows, use `gradlew.bat`. The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. The unit tests cover stationary readings, a brief bump, sustained acceleration, rotation, a pickup pattern, disarmed behavior, rearming, sensitivity, quiet periods, missing samples, and calibration extension.
+On Windows, use `gradlew.bat`. For a physical phone, enable USB debugging in Developer options, connect with a data cable, and approve the debugging prompt on the phone. Select the phone in Android Studio or install the built APK manually.
 
-## Install on a physical phone
-
-1. In the phone's developer options, enable USB debugging.
-2. Connect with a USB data cable, unlock the phone, and accept the debugging prompt.
-3. Select the phone in Android Studio and press **Run**, or run `adb install -r app/build/outputs/apk/debug/app-debug.apk` after building.
-4. Open MotionGuard, set the phone's alarm volume to a comfortable audible level, and use the demonstration steps below.
+```sh
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
 
 ## Test on the Android Emulator
 
-Use an AVD with both motion sensors enabled. Start the app, then open **Extended controls → Virtual sensors → Device Pose**. Leave the pose steady during calibration. After arming, briefly move the pose controls and watch the live readings. The console commands below provide repeatable inputs. [Android Emulator extended controls](https://developer.android.com/studio/run/emulator-extended-controls)
-
-Run `adb -e emu sensor status` and verify that the AVD lists `acceleration` and `gyroscope`. Set a steady baseline before arming:
+Start an AVD with both motion sensors. Use **Extended controls → Virtual sensors → Device Pose** for interactive tilt, or use the emulator console for repeatable inputs. [Emulator controls](https://developer.android.com/studio/run/emulator-extended-controls) · [Emulator sensor commands](https://developer.android.com/studio/run/emulator-console)
 
 ```sh
+adb -e emu sensor status
 adb -e emu sensor set acceleration 0:0:9.81
 adb -e emu sensor set gyroscope 0:0:0
 ```
 
-Wait for **MotionGuard is Armed**, then send a brief acceleration pulse and restore the baseline promptly. The app should stay armed. For a sustained input, set acceleration to `0:0:14`, leave it there for at least a second, and restore it to `0:0:9.81`. The red warning should remain after the sensor returns to baseline. Press **Stop Alarm & Disarm**, rearm, and try holding the gyroscope at `1.5:0:0` for at least a second. Restore it to `0:0:0` after testing. [Android Emulator sensor commands](https://developer.android.com/studio/run/emulator-console)
+Press **Test Alarm** to exercise the two-second preview. Arm and wait for the green status. Set acceleration to `3:0:9.81` and promptly restore `0:0:9.81` for a brief pulse. Repeat with the value held for at least a second to trigger sustained acceleration. Restore the stationary value and confirm that the red warning persists. Disarm and rearm, then try a one-second gyroscope input of `0:0:1.5` with stationary acceleration. Reset the gyroscope to `0:0:0` after testing. The Z-axis input represents rotation about the gravity axis in this simulated pose.
 
-In Logcat, filter by `MotionGuard` to see calibration results, state transitions, live readings logged about once a second, and confirmed movement.
+The Gradle unit tests feed deterministic 3-axis vectors and timestamps into Kotlin code. Emulator checks drive the installed Android app through the emulated sensor APIs. A physical phone is required to validate the tap, pickup, walking motion, and audibility for the actual demonstration.
 
 ## How detection works
 
-The accelerometer reports X, Y, and Z values in m/s². Their vector length is `sqrt(x² + y² + z²)` and includes gravity. MotionGuard displays the absolute difference from the calibrated stationary magnitude. The gyroscope reports angular velocity around the three axes. MotionGuard displays its vector length in rad/s and subtracts the calibrated stationary rotation magnitude when scoring motion.
+**Calibration.** The first three seconds are for placement. MotionGuard then checks a rolling two-second interval for enough valid readings from both sensors, a stable three-axis acceleration vector of plausible gravity magnitude, and low rotation. It averages all three accelerometer axes and estimates the gyroscope's stationary bias. It extends calibration if the bag is still moving or coverage is incomplete. At 25 seconds it disarms with a message about movement or insufficient data. Cancellation discards the baseline and unregisters the sensors immediately.
 
-The five-second countdown gives you three seconds to place the phone and two seconds to gather baseline data. MotionGuard requires recent readings from both sensors, checks that the acceleration vector stays close to its mean, and checks for low rotation. If the phone keeps moving, calibration waits for a steady two-second window. No alarm can trigger during calibration.
+**Estimating linear acceleration.** The accelerometer measures on all three axes and includes the effect of gravity. MotionGuard starts with the calibrated gravity vector and rotates it as the phone turns, using bias-corrected angular velocity and elapsed sensor time. It slowly corrects small errors when rotation and the estimated linear acceleration are both low. Subtracting the estimated gravity vector from the three-axis reading reveals horizontal acceleration as well as vertical acceleration. During noticeable tilt, an acceleration reading close in raw magnitude to gravity gets no independent acceleration credit. This reduces the chance of counting uncertainty from the same tilt twice. Gyroscope magnitude is shown in rad/s. The detector uses the bias-corrected rate when scoring rotation.
 
-While armed, MotionGuard uses Android sensor timestamps to average each sensor's readings in 100 ms intervals and examines the most recent second. The live display averages up to two recent intervals. At Normal sensitivity, six intervals of strong motion, or six active intervals that include three with moderate acceleration and three with moderate rotation, confirm motion. Moderate movement on one sensor alone needs nine intervals. The sensors can contribute at different times. An isolated spike contributes at most one interval, and three consecutive quiet or empty intervals clear accumulated evidence. The alarm triggers once per session.
+**Confirming evidence.** Each sensor must independently cover a 100 ms interval with at least two readings spanning at least 40 ms, with no more than 55 ms between samples or at either edge. With two samples, the weaker sample caps the score. With more samples, component medians reduce the effect of isolated spikes and fast alternating vibration. The app considers the latest 1.2 seconds. Six strong intervals on one sensor, eight moderate intervals on one sensor, or six active intervals with at least three moderate-or-strong intervals on each sensor confirm motion. A sensor gap with inadequate coverage immediately clears the evidence, and three covered quiet intervals also clear it. One or two quiet intervals can occur between pickup and walking peaks. The current motion level shows recent intensity. The red alarm represents confirmed motion and freezes the triggering readings and reason.
 
-### Thresholds and sensitivity
+**Sensor health.** Android sensor timestamps and the app's elapsed clock share the same monotonic time base. MotionGuard uses a short reordering buffer for sensor callbacks and rejects old, duplicate, invalid, or implausible events. It tracks both sensors separately. A sensor silent for about a second, persistently sparse valid reporting, or an orientation estimate that fails to recover after a gyro gap causes disarm with an explanation. Temporary gaps earn no motion credit. The screen shows **Unavailable** when a reading cannot be estimated and displays zero when the measurement is actually zero. [Android sensor timestamps and axes](https://developer.android.com/reference/android/hardware/SensorEvent)
 
-Select **Low**, **Normal**, or **High** while disarmed. Normal is the default. Low uses 130% of the Normal thresholds and High uses 75%. Edit `DetectionConfig` in `MotionDetector.kt` to tune the base thresholds and confirmation durations. The scale factors are in `Sensitivity` in `MotionGuardState.kt`.
+### Normal thresholds
 
-| Measurement | Normal moderate | Normal strong |
+| Measurement | Moderate | Strong |
 | --- | ---: | ---: |
-| Acceleration deviation | 1.5 m/s² | 3.0 m/s² |
-| Gyroscope magnitude above baseline | 0.6 rad/s | 1.2 rad/s |
+| Estimated linear acceleration | 1.20 m/s² | 2.60 m/s² |
+| Bias-corrected rotation | 0.55 rad/s | 1.15 rad/s |
 
-## Known limitations
+Select **Low**, **Normal**, or **High** while disarmed. Low uses 130% of the Normal thresholds and High uses 75%. The timing rules stay the same. Edit `DetectionConfig` in `MotionDetector.kt` to change the base thresholds and timeouts.
 
-- Keep MotionGuard open. Leaving the app disarms it and stops any playing alarm. Returning displays a message explaining why it disarmed. Screen rotation preserves the session as long as the app stays visible.
-- A very slow, level movement can produce little acceleration or rotation. A long vibration or someone intentionally moving the bag can trigger the same alarm as a pickup.
-- Sensor noise and bag placement vary by phone. Use the physical demonstration to choose a sensitivity for your setup. Emulator inputs and unit tests cover controlled signals, while a real backpack provides the final pickup and bump check.
-- Alarm audibility depends on the phone's alarm volume, audio routing, and system settings.
+## Troubleshooting with Logcat
 
-## Final demonstration
+```sh
+adb logcat -s MotionGuard
+```
 
-1. Open MotionGuard and show **MotionGuard is Disarmed**. Start at Normal sensitivity.
-2. Press **Arm MotionGuard**. Put the phone into the backpack within three seconds and set the bag down.
-3. Keep the bag steady until the green **MotionGuard is Armed** screen appears.
-4. Leave the bag still for a few seconds and then tap it lightly once. Verify the app stays armed.
-5. Pick up the bag and carry it several steps. Verify the repeating sound and the red **Unexpected Movement Detected!** screen with the detection time.
-6. Set the bag down. Confirm that the alarm continues. Press **Stop Alarm & Disarm** and verify that the sound stops.
-7. Move the bag again while disarmed and verify that the alarm stays off. Repeat the sequence to check consistency.
+Look for calibration results, periodic linear acceleration and rotation readings, confirmed evidence, sensor registration or accuracy failures, foreground disarm, and audio errors. If calibration extends, put the bag down and keep it still. If the app reports unreliable sensor data, rearm and check that both sensors work on the device. If the alarm preview is silent, check Android's **Alarm** volume, audio routing, and device sound settings. MotionGuard reports zero alarm volume and playback errors and leaves system audio settings under your control.
+
+## Physical demonstration
+
+1. Launch MotionGuard and show the disarmed screen. Press **Test Alarm** and listen for the short preview to stop. Set sensitivity to **Normal**.
+2. Press **Arm MotionGuard**, put the phone in the backpack within three seconds, and set the bag down.
+3. Keep the bag stationary until the green armed status appears. Leave it still for a few seconds, then tap it lightly once and verify that it stays armed.
+4. Pick up the bag normally and carry it several steps. Show the red warning, detection time, captured readings, and explanation.
+5. Set the bag down. The alarm continues while the app stays on screen. Press **Stop Alarm & Disarm** and verify it stops. Repeat the sequence.
+6. If your usual pickup stays below the thresholds, try **High**, then verify that a light tap still passes. If ordinary bumps trigger the alarm, try **Low** and repeat the carrying check.
+
+MotionGuard measures movement and cannot determine intent, theft, or position. Slow, level movement at nearly constant velocity may produce little detectable motion. Long or low-frequency vibration can resemble carrying. Phone placement, sensor noise, and the bag affect the result. Use the actual demonstration phone and backpack to choose a sensitivity and confirm audibility.

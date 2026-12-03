@@ -3,7 +3,7 @@ package edu.temple.motionguard
 import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -27,6 +27,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +59,7 @@ fun MotionGuardScreen(
     ui: MotionGuardUiState,
     onSensitivity: (Sensitivity) -> Unit,
     onArm: () -> Unit,
+    onTestAlarm: () -> Unit,
     onDisarm: () -> Unit
 ) {
     val scrollState = rememberScrollState()
@@ -77,15 +79,16 @@ fun MotionGuardScreen(
         MotionGuardState.ALARM_TRIGGERED -> "Stop Alarm & Disarm"
     }
 
-    Box(
+    BoxWithConstraints(
         Modifier.fillMaxSize().background(if (alarming) AlarmNavy else Navy)
             .windowInsetsPadding(WindowInsets.safeDrawing),
         contentAlignment = Alignment.TopCenter
     ) {
+        val compact = maxHeight < 480.dp
         Column(Modifier.widthIn(max = 540.dp).fillMaxSize().padding(horizontal = 20.dp)) {
             Text(
                 "MotionGuard",
-                Modifier.padding(top = 12.dp, bottom = 12.dp),
+                Modifier.padding(vertical = if (compact) 6.dp else 12.dp),
                 color = Color.White,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
@@ -94,17 +97,26 @@ fun MotionGuardScreen(
                 Modifier.weight(1f).verticalScroll(scrollState).padding(bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                StatusCard(ui, accent)
-                ui.message?.let {
+                StatusCard(ui, accent, compact)
+                for (notice in listOfNotNull(ui.message, ui.audioNotice)) {
                     Text(
-                        it,
+                        notice,
                         Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         color = Yellow,
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
+                if (disarmed) {
+                    OutlinedButton(
+                        onClick = onTestAlarm,
+                        enabled = !ui.testingAlarm,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Text(if (ui.testingAlarm) "Playing test alarm…" else "Test Alarm")
+                    }
+                }
+                MotionCard(ui, accent)
                 if (!alarming) {
-                    MotionCard(ui, accent)
                     Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                         Column(Modifier.fillMaxWidth().padding(14.dp)) {
                             Text("Sensitivity", style = MaterialTheme.typography.titleMedium)
@@ -132,7 +144,7 @@ fun MotionGuardScreen(
                             Text("How It Works", style = MaterialTheme.typography.titleMedium)
                             Text(
                                 "Arm, place your phone in your bag within three seconds, and leave it still. " +
-                                    "Keep MotionGuard open while it monitors for sustained movement.",
+                                    "Monitoring works while this app is on screen. Leaving the app disarms it.",
                                 color = Muted,
                                 style = MaterialTheme.typography.bodyMedium
                             )
@@ -156,7 +168,7 @@ fun MotionGuardScreen(
 }
 
 @Composable
-private fun StatusCard(ui: MotionGuardUiState, accent: Color) {
+private fun StatusCard(ui: MotionGuardUiState, accent: Color, compact: Boolean) {
     val status = when (ui.state) {
         MotionGuardState.DISARMED -> "MotionGuard is Disarmed."
         MotionGuardState.CALIBRATING -> "Calibrating"
@@ -166,11 +178,11 @@ private fun StatusCard(ui: MotionGuardUiState, accent: Color) {
     val description = when (ui.state) {
         MotionGuardState.DISARMED -> "Press Arm, then put your phone inside your backpack and set it down."
         MotionGuardState.CALIBRATING -> when {
-            ui.calibratingAgain -> "Movement continued or readings were interrupted. Keep the backpack still."
+            ui.calibrationNotice != null -> ui.calibrationNotice
             ui.remainingMs > MotionDetector.BASELINE_MS -> "Place the phone in your backpack now."
             else -> "Keep the backpack still while MotionGuard measures the baseline."
         }
-        MotionGuardState.ARMED -> "Monitoring your backpack for sustained movement."
+        MotionGuardState.ARMED -> "Monitoring while this app is on screen. Leaving the app disarms it."
         MotionGuardState.ALARM_TRIGGERED -> "The alarm stays active until you stop it or leave the app."
     }
     Card(
@@ -180,7 +192,7 @@ private fun StatusCard(ui: MotionGuardUiState, accent: Color) {
         )
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(18.dp),
+            Modifier.fillMaxWidth().padding(if (compact) 12.dp else 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -188,7 +200,7 @@ private fun StatusCard(ui: MotionGuardUiState, accent: Color) {
                 painterResource(R.drawable.ic_shield),
                 contentDescription = null,
                 tint = accent,
-                modifier = Modifier.size(76.dp)
+                modifier = Modifier.size(if (compact) 44.dp else 76.dp)
             )
             Text(
                 status,
@@ -207,11 +219,11 @@ private fun StatusCard(ui: MotionGuardUiState, accent: Color) {
             when (ui.state) {
                 MotionGuardState.CALIBRATING -> {
                     Text(
-                        if (ui.calibratingAgain) "Waiting for a steady baseline"
+                        if (ui.calibrationNotice != null) "Calibration extended"
                         else "${(ui.remainingMs + 999) / 1000} seconds remaining",
                         color = accent
                     )
-                    if (ui.calibratingAgain) {
+                    if (ui.calibrationNotice != null) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = accent)
                     } else {
                         LinearProgressIndicator(
@@ -227,6 +239,7 @@ private fun StatusCard(ui: MotionGuardUiState, accent: Color) {
                 }
                 MotionGuardState.ALARM_TRIGGERED -> {
                     val formatter = DateFormat.getTimeFormat(LocalContext.current)
+                    ui.detectionReason?.let { Text(it.label, color = accent, textAlign = TextAlign.Center) }
                     ui.detectedAt?.let { Text("Detected at ${formatter.format(Date(it))}", color = accent) }
                 }
                 MotionGuardState.DISARMED -> Unit
@@ -237,26 +250,33 @@ private fun StatusCard(ui: MotionGuardUiState, accent: Color) {
 
 @Composable
 private fun MotionCard(ui: MotionGuardUiState, accent: Color) {
-    val live = ui.state == MotionGuardState.ARMED
+    val alarming = ui.state == MotionGuardState.ALARM_TRIGGERED
     Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
         Column(
             Modifier.fillMaxWidth().padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text("Motion readings", style = MaterialTheme.typography.titleMedium)
-            Text("Acceleration deviation   ${measurement(ui.reading.accelerationDeviation, "m/s²", live)}",
+            Text(if (alarming) "Captured motion" else "Motion readings", style = MaterialTheme.typography.titleMedium)
+            Text("Linear acceleration   ${measurement(ui.reading.linearAcceleration, "m/s²")}",
                 color = Muted, style = MaterialTheme.typography.bodyMedium)
-            Text("Rotation magnitude   ${measurement(ui.reading.rotationMagnitude, "rad/s", live)}",
+            Text("Gyroscope magnitude   ${measurement(ui.reading.rotationMagnitude, "rad/s")}",
                 color = Muted, style = MaterialTheme.typography.bodyMedium)
-            Text("Motion intensity", style = MaterialTheme.typography.labelLarge)
-            LinearProgressIndicator(
-                progress = { ui.reading.intensity },
-                modifier = Modifier.fillMaxWidth(),
-                color = accent
-            )
+            if (!alarming) {
+                Text("Current motion level", style = MaterialTheme.typography.labelLarge)
+                val level = ui.reading.intensity
+                if (level == null) {
+                    Text("Unavailable", color = Muted, style = MaterialTheme.typography.bodySmall)
+                } else {
+                    LinearProgressIndicator(
+                        progress = { level },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = accent
+                    )
+                }
+            }
         }
     }
 }
 
-private fun measurement(value: Double, unit: String, live: Boolean): String =
-    if (live) String.format(Locale.getDefault(), "%.2f %s", value, unit) else "— $unit"
+private fun measurement(value: Double?, unit: String): String =
+    if (value == null) "Unavailable" else String.format(Locale.getDefault(), "%.2f %s", value, unit)

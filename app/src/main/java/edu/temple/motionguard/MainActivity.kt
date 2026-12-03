@@ -28,9 +28,14 @@ class MainActivity : ComponentActivity() {
                 else window.addFlags(keepAwake)
             }
             MotionGuardTheme {
-                MotionGuardScreen(ui, model::selectSensitivity, model::arm) { model.disarm() }
+                MotionGuardScreen(ui, model::selectSensitivity, model::arm, model::testAlarm) { model.disarm() }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        model.onForegrounded()
     }
 
     override fun onStop() {
